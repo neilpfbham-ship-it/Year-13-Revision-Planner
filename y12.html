@@ -29,13 +29,13 @@ input[type=checkbox]{flex:none}
 .top .logo{display:block;height:56px;width:auto;margin:0 0 6px}
 .blocks{position:absolute;right:0;top:0;height:100%;display:flex}.blocks span{width:28px;height:100%}.blocks span:nth-child(1){background:#610064}.blocks span:nth-child(2){background:#d30063}.blocks span:nth-child(3){background:#f93e26}
 nav.tabs{margin-right:96px}
-@media(max-width:700px){.blocks{display:none}.top .logo{height:44px}nav.tabs{margin-right:0}}
+@media(max-width:700px){.blocks{display:none}.top .logo{height:44px}nav.tabs{margin-right:0}nav.tabs button{padding:9px 10px;font-size:15px;min-height:40px}}
 .top .in{max-width:1100px;margin:0 auto}
 .brand{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;padding-right:96px}@media(max-width:700px){.brand{padding-right:0}}
 .brand b{font-size:22px;font-weight:500}
 .brand span{opacity:.85;font-size:14px}
-nav.tabs{display:flex;gap:4px;overflow-x:auto;margin-top:14px;scrollbar-width:none}
-nav.tabs button{flex:none;background:transparent;color:#fff;border:0;border-radius:0;padding:11px 14px;min-height:44px;cursor:pointer;opacity:.85;white-space:nowrap}
+nav.tabs{display:flex;flex-wrap:wrap;gap:2px 4px;margin-top:14px}
+nav.tabs button{flex:none;background:transparent;color:#fff;border:0;border-radius:0;padding:11px 13px;min-height:44px;cursor:pointer;opacity:.85;white-space:nowrap}
 nav.tabs button:hover{opacity:1;background:rgba(255,255,255,.1)}
 nav.tabs button[aria-current=page]{background:var(--bg);color:var(--ink);opacity:1;font-weight:700}
 nav.tabs i{display:inline-block;width:8px;height:8px;border-radius:0;margin-right:7px;background:rgba(255,255,255,.35);vertical-align:1px}
@@ -188,7 +188,7 @@ fieldset{border:0;padding:0;margin:0}
 .ses .what{padding-left:12px}
 .chip{display:inline-block;font-size:12.5px;font-weight:700;color:var(--fg,#fff);background:var(--c);outline:1px solid var(--line);outline-offset:-1px;border-radius:0;padding:1px 7px;margin-right:6px;vertical-align:1px}
 .ses .tt{font-weight:700}
-.task{display:block;background:none;border:0;padding:2px 0;color:var(--biro);cursor:pointer;text-decoration:underline;text-underline-offset:3px;font-size:15px;text-align:left}
+.task{display:inline-block;background:none;border:0;padding:2px 0;color:var(--biro);cursor:pointer;text-decoration:underline;text-underline-offset:3px;font-size:15px;text-align:left}
 .ses.done .tt,.ses.done .when{opacity:.55}.ses.done .tt{text-decoration:line-through}
 .tick{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mut);min-height:44px;cursor:pointer}
 .tick input{width:22px;height:22px;accent-color:var(--g)}
@@ -206,6 +206,11 @@ fieldset{border:0;padding:0;margin:0}
 .item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:0;padding:10px 12px}
 @media(max-width:600px){.item{grid-template-columns:auto minmax(0,1fr)}.item .row{grid-column:1/-1}}
 label.f.chk{grid-template-columns:auto 1fr;align-items:center;gap:10px;min-height:44px}label.f.chk input{width:22px;height:22px}
+.sact{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 16px}.sact .cantbox{flex-basis:100%}
+.cant{display:inline-block;background:none;border:0;padding:4px 0;color:var(--mut);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-size:14px}
+.cantbox{margin-top:8px;padding:10px 12px;border-left:6px solid #f93e26;background:var(--note);display:grid;gap:8px}
+.sn summary{cursor:pointer}.sn summary b{color:var(--head)}
+label.f.inline{display:flex;gap:8px;align-items:center;font-weight:700}label.f.inline input{width:auto}
 .linkbtn{background:none;border:0;padding:0;color:var(--biro);text-decoration:underline;cursor:pointer;font:inherit}
 </style>
 <style>
@@ -991,16 +996,40 @@ function chooseTask(t, x, mins, d) {
 }
 
 // Build (or rebuild) the plan. Sessions before `from` are kept as they were.
-function generate(st, todayStr) {
+// Short-notice changes rebuild from "now" today, not from tomorrow.
+// keepToday: which of today's sessions stay as they are (done, or already started/past)
+function keepToday(st, s, today, nowMins) {
+  if (dn(s.d) !== today || s.kind === 'exam' || s.kind === 'event') return false;
+  if (st.done[s.id] && st.done[s.id].done) return true;
+  if (s.start) return hm(s.start) < nowMins;
+  return s.kind === 'before' && nowMins >= hm('08:40');
+}
+// slotOpenNow: can a slot later today still be used?
+function slotOpenNow(start, kind, nowMins, keptToday) {
+  if (start == null) return kind === 'before' && nowMins < hm('08:40') && !keptToday.some(k => k.kind === 'before');
+  return start >= nowMins && !keptToday.some(k => k.start && hm(k.start) <= start && hm(k.start) + k.mins > start);
+}
+// slot clashes with a session that is being kept as it is (already ticked as done)
+function clashes(start, mins, kind, ks) {
+  if (start == null) return kind === 'before' && ks.some(k => k.kind === 'before');
+  return ks.some(k => k.start && hm(k.start) < start + mins && hm(k.start) + k.mins > start);
+}
+const doneAheadOf = (st, from, skip) => st.plan ? st.plan.sessions.filter(s => dn(s.d) >= from && s.kind !== 'exam' && s.kind !== 'event' && st.done[s.id] && st.done[s.id].done && !skip.includes(s)) : [];
+const sesId = (d, start, i) => ds(d) + '-' + (start != null ? fmt(start).replace(':', '') : 'b' + i);
+
+function generate(st, todayStr, nowMins) {
   const subs = model(st);
   if (!subs.length) return { sessions: [], warnings: ['Choose your subjects first.'] };
   const topics = subs.flatMap(s => s.topics);
   const papers = subs.flatMap(s => s.papers).sort((a, b) => a.d - b.d || (a.t === 'am' ? -1 : 1));
   const lastExam = papers[papers.length - 1].d;
   const today = dn(todayStr);
-  const from = st.plan ? Math.max(dn(st.startDate), today + 1) : dn(st.startDate);
+  const nowMode = nowMins != null && !!st.plan;
+  const from = st.plan ? Math.max(dn(st.startDate), nowMode ? today : today + 1) : dn(st.startDate);
   const taughtBy = dn(st.taughtBy);
-  const kept = st.plan ? st.plan.sessions.filter(s => dn(s.d) < from && s.kind !== 'exam' && s.kind !== 'event') : [];
+  const keptToday = nowMode && from === today ? st.plan.sessions.filter(s => keepToday(st, s, today, nowMins)) : [];
+  const doneAhead = doneAheadOf(st, from, keptToday); // ticked early: keep them, plan around them
+  const kept = st.plan ? st.plan.sessions.filter(s => dn(s.d) < from && s.kind !== 'exam' && s.kind !== 'event').concat(keptToday, doneAhead) : [];
   const rating = id => (st.topics[id] || {});
 
   // Topic state from history
@@ -1078,6 +1107,8 @@ function generate(st, todayStr) {
         .forEach(r => slots.push({ start: r.start, mins: r.mins, kind: W.win.kind, paper: r.paper, ord: 100 + r.start }));
     }
     slots.sort((a, b) => a.ord - b.ord);
+    const fixedHere = keptToday.concat(doneAhead).filter(k => dn(k.d) === d);
+    if ((nowMode && d === today) || fixedHere.length) { const open = slots.filter(sl => (!(nowMode && d === today) || slotOpenNow(sl.start, sl.kind, nowMins, keptToday)) && !clashes(sl.start, sl.mins, sl.kind, fixedHere)); slots.length = 0; slots.push(...open); }
     if (paperPick && !slots.some(s => s.paper)) paperPick = null;
 
     const dayTopics = new Set();
@@ -1086,7 +1117,7 @@ function generate(st, todayStr) {
     const nextExam = dated.find(p => p.d > d);
 
     slots.forEach((sl, i) => {
-      const base = { id: ds(d) + '-' + i, d: ds(d), start: sl.start != null ? fmt(sl.start) : null, label: sl.label || null, mins: sl.mins, kind: sl.kind };
+      const base = { id: sesId(d, sl.start, i), d: ds(d), start: sl.start != null ? fmt(sl.start) : null, label: sl.label || null, mins: sl.mins, kind: sl.kind };
       const evening = sl.start != null && sl.start >= hm('17:00') && sl.kind !== 'free';
       if (sl.paper && paperPick) {
         sessions.push({ ...base, subj: paperPick.subj, paper: paperPick.id, task: 'paper' });
@@ -1225,13 +1256,16 @@ function chooseTask12(t, x, mins, examSoon) {
   return cyc[(x.reps - 1) % cyc.length];
 }
 
-function generate12(st, todayStr) {
+function generate12(st, todayStr, nowMins) {
   const subs = Y12_SUBJ.filter(id => st.subjects[id]);
   if (!subs.length) return { sessions: [], warnings: ['Choose your subjects first.'] };
   const today = dn(todayStr);
-  const from = st.plan ? Math.max(dn(st.startDate), today + 1) : dn(st.startDate);
+  const nowMode = nowMins != null && !!st.plan;
+  const from = st.plan ? Math.max(dn(st.startDate), nowMode ? today : today + 1) : dn(st.startDate);
   const to = from + (+st.horizon || 28) - 1;
-  const kept = st.plan ? st.plan.sessions.filter(s => dn(s.d) < from) : [];
+  const keptToday = nowMode && from === today ? st.plan.sessions.filter(s => keepToday(st, s, today, nowMins)) : [];
+  const doneAhead = doneAheadOf(st, from, keptToday); // ticked early: keep them, plan around them
+  const kept = st.plan ? st.plan.sessions.filter(s => dn(s.d) < from).concat(keptToday, doneAhead) : [];
   const R = id => st.topics[id] || {};
   const topics = topics12(st).filter(t => R(t.id).cov);
   const T = st.time;
@@ -1289,6 +1323,11 @@ function generate12(st, todayStr) {
     }
   }
   slots.sort((a, b) => a.d - b.d || a.ord - b.ord);
+  const fixedAll = keptToday.concat(doneAhead);
+  for (let k = slots.length - 1; k >= 0; k--) {
+    const s = slots[k], st0 = s.timed ? s.start : null, here = fixedAll.filter(x => dn(x.d) === s.d);
+    if ((nowMode && s.d === today && !slotOpenNow(st0, s.kind, nowMins, keptToday)) || (here.length && clashes(st0, s.mins, s.kind, here))) slots.splice(k, 1);
+  }
   const free = s => !s.a;
   const take = (s, mins, a) => { // assign a slot, splitting off any leftover time
     if (s.mins - mins >= 20) {
@@ -1430,7 +1469,7 @@ function generate12(st, todayStr) {
   for (const s of slots) {
     if (!s.a) continue;
     const i = perDay.get(s.d) || 0; perDay.set(s.d, i + 1);
-    sessions.push({ id: ds(s.d) + '-' + i, d: ds(s.d), start: s.timed ? fmt(s.start) : null, label: s.label || null, mins: s.mins, kind: s.kind, ...s.a });
+    sessions.push({ id: sesId(s.d, s.timed ? s.start : null, i), d: ds(s.d), start: s.timed ? fmt(s.start) : null, label: s.label || null, mins: s.mins, kind: s.kind, ...s.a });
   }
   for (let d = from; d <= to; d++) sessions.push(...eventSessions(st, d));
   for (const p of pas) if (p.d >= from - 60) sessions.push({ id: 'pa-' + p.id, d: p.date, kind: 'event', subj: p.subj, label: 'PA', title: 'PA test: ' + SUBJ[p.subj].name + (p.topics && p.topics.length ? ' (' + p.topics.length + ' topics)' : ''), mins: 0 });
@@ -1507,11 +1546,116 @@ function eventAction(a, el) {
     toast('Project added. Press "Update my plan" to make time for it.');
     return true;
   }
+  const sn = shortNoticeAction(a, el);
+  if (sn) return sn;
   if (a === 'evdel') { st.events = (st.events || []).filter(x => x.id !== el.dataset.i); return true; }
   if (a === 'prdel') { st.projects = (st.projects || []).filter(x => x.id !== el.dataset.i); return true; }
   return false;
 }
 const projectName = id => { const p = (st.projects || []).find(x => x.id === id); return p ? p.title : '(deleted)'; };
+
+// ---------- Short-notice changes ("Can't do this" and "Something come up?") ----------
+let cantOpen = null;
+const nowMins = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+function upcoming(s) {
+  if (s.kind === 'exam' || s.kind === 'event' || (st.done[s.id] && st.done[s.id].done)) return false;
+  if (s.d !== TODAY) return s.d > TODAY;
+  if (s.start) return hm(s.start) + s.mins > nowMins();
+  return s.kind === 'before' && nowMins() < hm('08:40');
+}
+function cantControls(s) {
+  if (!upcoming(s)) return '';
+  if (cantOpen !== s.id) return `<button class="cant" data-a="cant" data-id="${s.id}">Can't do this?</button>`;
+  return `<div class="cantbox" role="group" aria-label="Change this session"><span class="small">Your plan will fit it in somewhere else.</span>
+    <div class="row"><button class="btn small primary" data-a="cant1" data-id="${s.id}">Move just this session</button><button class="btn small" data-a="cantday" data-id="${s.id}">I'm busy for the rest of ${s.d === TODAY ? 'today' : 'that day'}</button><button class="btn small" data-a="cantx">Keep it</button></div></div>`;
+}
+function shortNoticePanel() {
+  return `<details class="box sn"><summary><b>Something come up?</b> <span class="muted">Clear some time and your plan moves the sessions it loses.</span></summary>
+    <div class="row" style="margin-top:12px"><button class="btn small" data-a="clrtoday">Clear the rest of today</button><button class="btn small" data-a="clrtomorrow">Clear tomorrow</button>
+    <label class="f inline">Clear a day<input type="date" id="clr-date" min="${TODAY}"></label><button class="btn small" data-a="clrday">Clear that day</button></div>
+    <p class="small muted" style="margin:10px 0 0">To move a single session, use "Can't do this?" on the session itself. Cleared time shows as "Busy" on the Events & projects page: delete it there if things change back, then update your plan.</p></details>`;
+}
+// How much a session matters if it has to give way to something else
+function sessionRank(s) {
+  if (s.task === 'hw') return 6;
+  if (s.task === 'paper' || s.task === 'tset') return 5;
+  if (s.task === 'mark' || s.task === 'project') return 4;
+  if (s.topic) { const r = st.topics[s.topic] || {}; return ({ r: 3.5, a: 2.5, u: 2.5, g: 1.5 }[r.c || 'u']) + (r.star ? 0.4 : 0) + (s.task === 'light' ? 0.3 : 0); }
+  if (s.task === 'hwgen') return 2;
+  return 1;
+}
+const afterNow = (x, nm) => x.d > TODAY || (x.d === TODAY && (x.start ? hm(x.start) >= nm : x.kind === 'before' && nm < hm('08:40')));
+const CONTENT = ['subj', 'topic', 'hw', 'paper', 'project', 'task'];
+// Move each lost session into the earliest later session that matters less; that one gives way.
+function relocate(lost, nm) {
+  const out = { moved: [], unplaced: [] };
+  const taken = new Set(lost.map(x => x.id));
+  const pool = () => st.plan.sessions.filter(x => !taken.has(x.id) && x.kind !== 'exam' && x.kind !== 'event' && !(st.done[x.id] && st.done[x.id].done) && afterNow(x, nm));
+  for (const L of lost.slice().sort((a, b) => sessionRank(b) - sessionRank(a))) {
+    if (L.task === 'review' || L.task === 'light') continue; // tied to that day; nothing to catch up
+    const hw = L.task === 'hw' ? (st.hw || []).find(h => h.id === L.hw) : null;
+    const pr = L.task === 'project' ? (st.projects || []).find(q => q.id === L.project) : null;
+    const deadline = hw ? hw.due : ds(dn(L.d) + 14);
+    const need = L.task === 'paper' || L.task === 'tset' ? L.mins : 20;
+    const T = pool().filter(x => x.d < deadline && x.mins >= need && sessionRank(x) < sessionRank(L) && (!pr || projectFits(pr, x.kind)) && !(L.task === 'paper' && x.kind === 'free'))
+      .sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.start || '00:00') < (b.start || '00:00') ? -1 : 1)[0];
+    if (!T) { out.unplaced.push(L); continue; }
+    const gave = { ...T };
+    CONTENT.forEach(k => { delete T[k]; if (L[k] != null) T[k] = L[k]; });
+    if (T.topic && T.mins <= 30) T.task = 'flash';
+    taken.add(T.id);
+    out.moved.push({ from: L, to: T, gave });
+  }
+  const gone = new Set(lost.map(x => x.id));
+  st.plan.sessions = st.plan.sessions.filter(x => !gone.has(x.id));
+  return out;
+}
+function shortNotice(ev, single) {
+  st.events = st.events || [];
+  st.events.push({ id: evUid(), title: 'Busy', from: ev.from, to: ev.from, allDay: !!ev.allDay, start: ev.allDay ? null : ev.start, end: ev.allDay ? null : ev.end, auto: true });
+  const nm = nowMins();
+  cantOpen = null;
+  if (!st.plan) { save(); return; }
+  // sessions that fall in the cleared time
+  const lost = single ? [single] : st.plan.sessions.filter(x => x.d === ev.from && x.kind !== 'exam' && x.kind !== 'event' && !(st.done[x.id] && st.done[x.id].done) && afterNow(x, nm)
+    && (ev.allDay || (x.start ? hm(x.start) + x.mins > hm(ev.start) : hm(ev.start) < hm('08:40'))));
+  const r = relocate(lost, nm);
+  save();
+  const name = x => x.topic || x.hw || x.project ? sesTitle(x) : (ALL_TASK_NAMES[x.task] || 'session');
+  const when = x => niceD(x.d) + (x.start ? ' at ' + x.start : '');
+  const hwLeft = r.unplaced.filter(x => x.task === 'hw');
+  let msg;
+  if (single) msg = r.moved.length ? `Moved to ${when(r.moved[0].to)}${r.moved[0].gave.topic || r.moved[0].gave.task === 'hwgen' ? ', in place of ' + name(r.moved[0].gave).toLowerCase() : ''}.` : 'Removed. There was no later slot it could take, so it will come back when you next update your plan.';
+  else msg = `Cleared. ${r.moved.length} session${r.moved.length === 1 ? '' : 's'} moved to later slots${r.unplaced.length ? '; the rest will come back when you update your plan' : ''}.`;
+  if (hwLeft.length) msg += ` Couldn't fit "${hwLeft.map(x => sesTitle(x).replace('Homework: ', '')).join('", "')}" before it's due. Talk to your teacher if you can't find time.`;
+  toast(msg, 7000);
+}
+function shortNoticeAction(a, el) {
+  if (a === 'cant') { cantOpen = el.dataset.id; return true; }
+  if (a === 'cantx') { cantOpen = null; return true; }
+  if (a === 'cant1' || a === 'cantday') {
+    const s = st.plan && st.plan.sessions.find(x => x.id === el.dataset.id);
+    if (!s) return 'stop';
+    const start = s.start || '06:00';
+    const end = a === 'cant1' ? (s.start ? fmt(Math.min(hm(s.start) + s.mins, 1439)) : '08:40') : '23:59';
+    shortNotice({ from: s.d, start, end }, s);
+    return true;
+  }
+  if (a === 'clrtoday') {
+    const nm = nowMins();
+    if (nm > 23 * 60) { toast('There\'s nothing left of today to clear.'); return 'stop'; }
+    shortNotice({ from: TODAY, start: fmt(nm - nm % 5), end: '23:59' });
+    return true;
+  }
+  if (a === 'clrtomorrow') { shortNotice({ from: ds(dn(TODAY) + 1), allDay: true }); return true; }
+  if (a === 'clrday') {
+    const d = $('#clr-date').value;
+    if (!d || d < TODAY) { toast('Choose a day to clear.'); return 'stop'; }
+    if (d === TODAY) { const nm = nowMins(); shortNotice({ from: TODAY, start: fmt(nm - nm % 5), end: '23:59' }); } else shortNotice({ from: d, allDay: true });
+    return true;
+  }
+  return false;
+}
 
 // ---------- Year 12 study planner UI ----------
 const $ = s => document.querySelector(s);
@@ -1579,7 +1723,7 @@ function load() {
   st = merge(defaultState12(TODAY), s && s.v === 1 && s.y === 12 ? s : {});
 }
 function save() { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (e) { /* storage unavailable */ } }
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
+function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
 function setPath(path, val) { const ks = path.split('.'); let o = st; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]]; o[ks[ks.length - 1]] = val; }
 
 function status() {
@@ -1846,7 +1990,7 @@ function sesRow(s) {
     rer = `<div class="rer">How does it feel now? <span class="rag">${b('r', 'R')}${b('a', 'A')}${b('g', 'G')}</span></div>`;
   }
   return `<div class="ses k-${s.kind} t-${s.task || ''} ${done ? 'done' : ''}"><div class="when">${when}<small>${durTxt(s.mins)}</small></div>
-    <div class="what">${subjChip(s.subj)}<span class="tt">${esc(sesTitle(s))}</span>${task}</div><label class="tick"><input type="checkbox" data-a="done" data-id="${s.id}" ${done ? 'checked' : ''}>Done</label>${rer}</div>`;
+    <div class="what">${subjChip(s.subj)}<span class="tt">${esc(sesTitle(s))}</span><div class="sact">${task}${cantControls(s)}</div></div><label class="tick"><input type="checkbox" data-a="done" data-id="${s.id}" ${done ? 'checked' : ''}>Done</label>${rer}</div>`;
 }
 function vPlan() {
   const s = status();
@@ -1891,6 +2035,7 @@ function vPlan() {
   return `<div class="planbar"><div><h2>Your plan</h2><p class="muted" style="margin:0">Last updated ${niceD(P.built)}. Planned to ${niceD(P.to)}. Tick sessions off as you go, add new homework and topics, then press Update.</p></div>
     <div class="row"><button class="btn primary" data-a="replan">Update my plan</button><button class="btn" data-a="wipe">${wipeArmed ? 'Press again to delete plan and ticks' : 'Start again'}</button></div></div>
     ${warn}
+    ${shortNoticePanel()}
     <div class="weeknav"><button class="btn small" data-a="wk" data-d="-7" aria-label="Previous week">‹ Prev</button><b>Week of ${niceD(ds(weekStart))}</b><button class="btn small" data-a="wk" data-d="7" aria-label="Next week">Next ›</button><button class="btn small" data-a="wk" data-d="0">This week</button></div>
     <div class="phase">${phase}</div>
     <p style="margin:0 0 6px"><b>${hrs(planned)}</b> planned this week (${hrs(hwM)} homework) · <b>${hrs(doneM)}</b> done</p>
@@ -1965,12 +2110,15 @@ function expPrint() {
 }
 
 // ---- actions ----
-function build() {
-  st.plan = generate12(st, TODAY);
+function build() { buildPlan(); weekStart = null; }
+// nowM given: rebuild from this moment today (short-notice changes); otherwise from tomorrow
+function buildPlan(nowM) {
+  st.plan = generate12(st, TODAY, nowM);
   const ids = new Set(st.plan.sessions.map(s => s.id));
   for (const k in st.done) if (!ids.has(k)) delete st.done[k];
-  weekStart = null; save();
+  save();
 }
+const ALL_TASK_NAMES = Object.fromEntries(Object.entries(ALLTASKS).map(([k, v]) => [k, v.n]));
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a, t = el.dataset.t;
