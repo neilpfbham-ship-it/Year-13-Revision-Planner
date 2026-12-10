@@ -139,6 +139,7 @@ code{overflow-wrap:anywhere}
 .sum div{background:var(--paper);border:1px solid var(--line);border-radius:0;padding:12px 16px;min-width:150px}
 .sum b{display:block;font:500 30px/1.1 'Aktiv Grotesk',Arial,sans-serif;color:var(--head)}
 fieldset{border:0;padding:0;margin:0}
+fieldset.days legend{font-weight:700;font-size:15px;padding:0;margin-bottom:4px}fieldset.days small{display:block;font-weight:400;color:var(--mut)}.dchk{display:flex;gap:6px;align-items:center;min-height:40px;margin-right:6px;font-weight:400}.dchk input{width:20px;height:20px}
 </style>
 <style>
 /* topics */
@@ -211,6 +212,10 @@ label.f.chk{grid-template-columns:auto 1fr;align-items:center;gap:10px;min-heigh
 .cantbox{margin-top:8px;padding:10px 12px;border-left:6px solid #f93e26;background:var(--note);display:grid;gap:8px}
 .sn summary{cursor:pointer}.sn summary b{color:var(--head)}
 label.f.inline{display:flex;gap:8px;align-items:center;font-weight:700}label.f.inline input{width:auto}
+.ragchip{display:inline-block;font-size:13px;font-weight:700;padding:1px 8px}.ragchip.r{background:var(--r);color:#fff}.ragchip.a{background:var(--a);color:#000}.ragchip.g{background:var(--g);color:#000}
+.src{display:block;color:var(--mut);font-size:12.5px;font-weight:400}
+textarea{font:inherit;font-size:15px;width:100%;padding:8px 10px;border:1.5px solid var(--line);border-radius:0;background:var(--paper);color:var(--ink)}
+.imp summary{cursor:pointer}.imp summary b{color:var(--head)}
 .linkbtn{background:none;border:0;padding:0;color:var(--biro);text-decoration:underline;cursor:pointer;font:inherit}
 </style>
 <style>
@@ -827,7 +832,7 @@ function defaultState(today) {
     v: 1, subjects: {}, asOpt: { mech: true, stats: true, nm: false },
     free: {}, freeMins: 50,
     time: {
-      before: 0, evStart: '16:30', evEnd: '21:30', evHours: 2, eveningOff: 'Fri',
+      before: 0, beforeStart: '07:30', evStart: '16:30', evEnd: '21:30', evHours: 2, eveningsOff: ['Fri'],
       lunch: '12:30', lunchMins: 45, dinner: '18:00', dinnerMins: 45,
       wkStart: '10:00', wkEnd: '19:00', satHours: 3, sunHours: 3, weekendOff: 'none',
       holStart: '09:30', holEnd: '19:00', holHours: 5, xmasOff: true,
@@ -876,6 +881,12 @@ function eventSessions(st, d) {
 function projectFits(p, kind) { return p.where === 'school' ? kind === 'free' : p.where === 'home' ? (kind !== 'free' && kind !== 'before') : kind !== 'before'; }
 function projectActive(p, d) { const s = ds(d); return +p.hours > 0 && (!p.from || s >= p.from) && (!p.until || s <= p.until); }
 
+const eveningOffOn = (T, wn) => (T.eveningsOff || []).includes(wn);
+function beforeMinsPossible(T) { // how much of the before-school time fits before 08:30
+  let t = hm(T.beforeStart || '07:30'), work = +T.before, got = 0;
+  while (work >= 15) { const m = Math.min(work, +T.sessionMins, hm('08:30') - t); if (m < 15) break; got += m; work -= m; t += m + +T.breakMins; }
+  return got;
+}
 function dayWindows(d, st, exams) {
   const T = st.time, wn = DOWN[dow(d)], info = dayType(d, st);
   const out = { info, fixed: [], win: null };
@@ -890,7 +901,16 @@ function dayWindows(d, st, exams) {
   for (const e of exams) blocked.push([0, e.t === 'am' ? hm('12:30') : hm('17:30')]);
   let start, end, cap, kind;
   if (info.type === 'school') {
-    if (+T.before > 0 && !exams.length) out.fixed.push({ label: 'Before school', mins: +T.before, kind: 'before', ord: 0 });
+    if (+T.before > 0 && !exams.length) {
+      // before-school time, split into sessions that finish by 08:30 (P1 starts 08:40)
+      const end = hm('08:30'); let t = hm(T.beforeStart || '07:30'), work = +T.before, k = 0;
+      while (work >= 15) {
+        const m = Math.min(work, +T.sessionMins, end - t);
+        if (m < 15) break;
+        if (!blocked.some(([x, y]) => t < y && t + m > x)) out.fixed.push({ label: 'Before school', mins: m, kind: 'before', ord: k / 10, ptime: fmt(t) });
+        work -= m; t += m + +T.breakMins; k++;
+      }
+    }
     for (const p of PERIODS) {
       if (wn === 'Mon' && p === 6) continue;
       if (p === 7 && !['Tue', 'Wed', 'Thu'].includes(wn)) continue;
@@ -899,7 +919,7 @@ function dayWindows(d, st, exams) {
       if (blocked.some(([x, y]) => hm(a) < y && hm(b) > x)) continue; // clashes with an exam
       out.fixed.push({ label: 'P' + p, mins: Math.min(+st.freeMins, hm(b) - hm(a)), kind: 'free', ord: p, ptime: a });
     }
-    if (T.eveningOff === wn) return out;
+    if (eveningOffOn(T, wn)) return out;
     // School ends 16:10 (15:05 on Mondays: no P6); Tue–Thu the P7 slot runs to 17:00
     const travel = Math.max(0, hm(T.evStart) - hm('16:10'));
     start = hm(T.evStart);
@@ -1188,18 +1208,110 @@ function weeklyHours(st) {
   const T = st.time;
   let school = 0;
   for (const wn of DAYS) {
-    school += +T.before;
+    school += beforeMinsPossible(T);
     for (const p of PERIODS) {
       if (wn === 'Mon' && p === 6) continue;
       if (p === 7 && !['Tue', 'Wed', 'Thu'].includes(wn)) continue;
       if (st.free[wn + '-' + p]) school += Math.min(+st.freeMins, hm(PERIOD_TIMES[p][1]) - hm(PERIOD_TIMES[p][0]));
     }
-    if (T.eveningOff !== wn) school += +T.evHours * 60;
+    if (!eveningOffOn(T, wn)) school += +T.evHours * 60;
   }
   const wk = (T.weekendOff === 'Sat' ? 0 : +T.satHours) + (T.weekendOff === 'Sun' ? 0 : +T.sunHours);
   return { term: school / 60 + wk, holiday: 5 * +T.holHours + wk };
 }
 
+
+// ---------- Bringing in topic ratings from another site (e.g. the Physics revision site) ----------
+// Format: see physics-site-planner-link.md ("aums-topic-insight", version 1)
+let pendingImport = null;
+const IMPORT_FORMAT = 'aums-topic-insight';
+const RAGNAME = { r: 'Red', a: 'Amber', g: 'Green' };
+
+function b64urlDecode(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0)));
+}
+function ragFrom(t) {
+  if (['r', 'a', 'g'].includes(t.rag)) return t.rag;
+  const sc = Number(t.score);
+  if (t.score == null || !isFinite(sc)) return null;
+  return sc < 0.5 ? 'r' : sc < 0.75 ? 'a' : 'g';
+}
+function parseInsight(text) {
+  let d;
+  try { d = JSON.parse(text); } catch (e) { return { error: 'That isn\'t readable data. Copy the whole export again and paste it in.' }; }
+  if (!d || d.format !== IMPORT_FORMAT || !Array.isArray(d.topics)) return { error: 'That data isn\'t in the revision planner format.' };
+  if (+d.version > 1) return { error: 'That data uses a newer format than this planner understands. Let your teacher know.' };
+  const rows = [], unknown = [];
+  for (const t of d.topics.slice(0, 500)) {
+    const T = TOPIC[t && t.id];
+    if (!T) { unknown.push(String(t && t.id)); continue; }
+    if (!st.subjects[T.subj]) continue;
+    if (t.attempts != null && +t.attempts < 1) continue;
+    const c = ragFrom(t);
+    if (!c) continue;
+    const sc = Number(t.score);
+    rows.push({ id: T.id, name: T.n, subj: T.subj, c, old: (st.topics[T.id] || {}).c || null, score: t.score != null && isFinite(sc) ? Math.max(0, Math.min(1, sc)) : null, attempts: t.attempts != null ? Math.round(+t.attempts) : null, covered: t.covered === true });
+  }
+  if (!rows.length) return { error: 'None of the topics in that data match the subjects you\'ve chosen here.' };
+  return { source: String(d.source || 'another site').slice(0, 60), generated: /^\d{4}-\d{2}-\d{2}/.test(String(d.generated)) ? String(d.generated).slice(0, 10) : null, rows, unknown, apply: new Set(rows.filter(r => r.c !== r.old).map(r => r.id)), cover: false };
+}
+function takeHashImport() {
+  const h = location.hash;
+  if (!h.startsWith('#import=')) return false;
+  try { pendingImport = parseInsight(b64urlDecode(h.slice(8))); } catch (e) { pendingImport = { error: 'The link didn\'t contain readable data.' }; }
+  return true;
+}
+function readImportFile(file) {
+  const fr = new FileReader();
+  fr.onload = () => { pendingImport = parseInsight(String(fr.result)); render(); };
+  fr.readAsText(file);
+}
+const ragChip = c => c ? `<span class="ragchip ${c}">${RAGNAME[c]}</span>` : '<span class="muted small">not rated</span>';
+
+function importPanel() {
+  const P = pendingImport;
+  if (P && P.error) return `<section class="box imp"><h3>Couldn't bring those ratings in</h3><p>${esc(P.error)}</p><button class="btn" data-a="impcancel">OK</button></section>`;
+  if (P) {
+    const twelve = st.y === 12;
+    const newCov = twelve ? P.rows.filter(r => r.covered && !(st.topics[r.id] || {}).cov) : [];
+    const rows = P.rows.map(r => `<tr><td><input type="checkbox" data-a="impsel" data-t="${r.id}" ${P.apply.has(r.id) ? 'checked' : ''} aria-label="Use this rating"></td><td>${subjChip(r.subj)} ${esc(r.name)}</td><td>${ragChip(r.old)}</td><td>${ragChip(r.c)}</td><td>${r.score != null ? Math.round(r.score * 100) + '%' : ''}${r.attempts != null ? ` <span class="muted small">(${r.attempts} question${r.attempts === 1 ? '' : 's'})</span>` : ''}</td></tr>`).join('');
+    return `<section class="box imp"><h3>Ratings from ${esc(P.source)}</h3>
+      <p class="muted" style="margin-top:0">Based on your results there${P.generated ? ' up to ' + niceD(P.generated) : ''}. Ticked rows will change. Untick any you don't agree with: you know how a topic feels better than a score does.</p>
+      <div class="scroll"><table class="log stack"><thead><tr><th>Use</th><th>Topic</th><th>Now</th><th>Suggested</th><th>Score</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${newCov.length ? `<label class="f chk" style="margin-top:10px"><input type="checkbox" data-a="impcov" ${P.cover ? 'checked' : ''}> Also tick the ${newCov.length} topic${newCov.length === 1 ? '' : 's'} you've practised there as covered</label>` : ''}
+      ${P.unknown.length ? `<p class="small muted">${P.unknown.length} item${P.unknown.length === 1 ? '' : 's'} didn't match a topic here and were left out.</p>` : ''}
+      <div class="row" style="margin-top:12px"><button class="btn primary" data-a="impapply">Use ${P.apply.size} rating${P.apply.size === 1 ? '' : 's'}</button><button class="btn" data-a="impcancel">Cancel</button></div></section>`;
+  }
+  return `<details class="box imp"><summary><b>Bring in ratings from another site</b> <span class="muted">such as the Physics revision site</span></summary>
+    <p class="muted">If a revision site gives you an export for this planner, load the file or paste it here. You'll see the changes before anything is saved.</p>
+    <div class="row"><label class="btn small" for="imp-file">Load a file</label><input id="imp-file" type="file" accept=".json,application/json,text/plain" hidden></div>
+    <label class="f" style="margin-top:10px">Or paste it<textarea id="imp-text" rows="3" placeholder='{"format":"aums-topic-insight", …}'></textarea></label>
+    <div class="row" style="margin-top:8px"><button class="btn small" data-a="imppaste">Check pasted data</button></div></details>`;
+}
+// Returns true when handled (save and redraw), 'stop' when handled with nothing to save, false otherwise
+function importAction(a, el) {
+  const P = pendingImport;
+  if (a === 'imppaste') { const v = $('#imp-text').value.trim(); if (!v) { toast('Paste the export first.'); return 'stop'; } pendingImport = parseInsight(v); return true; }
+  if (a === 'impcancel') { pendingImport = null; return true; }
+  if (!P || P.error) return false;
+  if (a === 'impsel') { if (el.checked) P.apply.add(el.dataset.t); else P.apply.delete(el.dataset.t); return true; }
+  if (a === 'impcov') { P.cover = el.checked; return true; }
+  if (a === 'impapply') {
+    let n = 0, c = 0;
+    for (const row of P.rows) {
+      const r = st.topics[row.id] = st.topics[row.id] || {};
+      if (P.apply.has(row.id)) { r.c = row.c; r.src = { n: P.source, d: TODAY }; n++; }
+      if (P.cover && row.covered && !r.cov) { r.cov = TODAY; if (!r.c) r.c = row.c; c++; }
+    }
+    pendingImport = null;
+    toast(`Updated ${n} rating${n === 1 ? '' : 's'}${c ? ` and ticked ${c} topic${c === 1 ? '' : 's'} as covered` : ''}. Press "Update my plan" to use them.`, 6000);
+    return true;
+  }
+  return false;
+}
+const srcNote = r => r && r.src ? `<small class="src">from ${esc(r.src.n)}, ${niceD(r.src.d)}</small>` : '';
 
 // ---------- Events & projects page (shared by the Y12 and Y13 planners) ----------
 const evUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -1244,6 +1356,8 @@ function vEvents() {
 
 // Returns true when handled (save and redraw), 'stop' when handled with nothing to save, false otherwise
 function eventAction(a, el) {
+  const im = importAction(a, el);
+  if (im) return im;
   if (a === 'addev') {
     const title = $('#ev-title').value.trim(), from = $('#ev-from').value, all = $('#ev-all').checked;
     let to = $('#ev-to').value; const start = $('#ev-start').value, end = $('#ev-end').value;
@@ -1398,6 +1512,8 @@ const paperLabel = p => (p.subj === 'fm' || p.subj === 'asfm') ? p.id : 'P' + p.
 function merge(def, s) {
   const o = { ...def, ...s };
   o.time = { ...def.time, ...(s.time || {}) };
+  if (s.time && !Array.isArray(s.time.eveningsOff)) o.time.eveningsOff = s.time.eveningOff === 'none' ? [] : s.time.eveningOff ? [s.time.eveningOff] : def.time.eveningsOff; // older saves had one evening off
+  delete o.time.eveningOff;
   o.asOpt = { ...def.asOpt, ...(s.asOpt || {}) };
   ['subjects', 'free', 'topics', 'examDates', 'examMins', 'done'].forEach(k => { o[k] = { ...(s[k] || {}) }; });
   o.seen = { ...(s.seen || {}) };
@@ -1556,7 +1672,6 @@ const tin = (path, cur) => `<input type="time" data-f="${path}" value="${esc(cur
 function vTime() {
   const T = st.time, wh = weeklyHours(st);
   const H = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7];
-  const dayOpts = ['none', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   let note = '';
   if (wh.term > 35) note = '<div class="warn">That\'s over 35 hours a week on top of lessons. Plans with no slack tend to fall apart in the first busy week. Leave yourself room to rest.</div>';
   else if (wh.term < 12) note = '<div class="warn">That\'s under 12 hours a week. The plan will still work, but there\'ll be fewer chances to come back to weak topics. Even 30 minutes more on a couple of evenings makes a difference.</div>';
@@ -1570,11 +1685,12 @@ function vTime() {
   <p class="lead">Be honest rather than heroic. A plan you can keep beats a perfect one you can't.</p>
   <div class="sum" style="margin-bottom:18px"><div><b>${Math.round(wh.term)} h</b>in a school week</div><div><b>${Math.round(wh.holiday)} h</b>in a holiday week</div></div>${note}
   <div class="box"><h3>School days</h3><div class="grid3">
-    <label class="f">Before school${sel('time.before', [0, 15, 20, 30, 45, 60], T.before, true, ['None', '15 min', '20 min', '30 min', '45 min', '1 h'])}<small>Good for flashcards.</small></label>
+    <label class="f">Before school${sel('time.before', [0, 15, 20, 30, 45, 60, 75, 90, 120], T.before, true, ['None', '15 min', '20 min', '30 min', '45 min', '1 h', '1¼ h', '1½ h', '2 h'])}<small>Good for flashcards, or more if you're an early riser.</small></label>
+    <label class="f">Start before-school work at${tin('time.beforeStart', T.beforeStart || '07:30')}<small>Sessions finish by 08:30, ready for P1.${+T.before > beforeMinsPossible(T) ? ` Only ${beforeMinsPossible(T)} minutes fit from this start time.` : ''}</small></label>
     <label class="f">Can start after school at${tin('time.evStart', T.evStart)}<small>School ends 16:10. On Mondays (no P6) your plan starts 65 minutes earlier; Tue–Thu it starts after the 17:00 P7 slot.</small></label>
     <label class="f">Stop working by${tin('time.evEnd', T.evEnd)}</label>
     <label class="f">Hours of work after school${sel('time.evHours', H.slice(0, 11), T.evHours)}</label>
-    <label class="f">Evening off each week${sel('time.eveningOff', dayOpts, T.eveningOff, false, ['No evening off', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])}</label>
+    <fieldset class="f days"><legend>Evenings off</legend><div class="row">${DAYS.map(d => `<label class="dchk"><input type="checkbox" data-a="eveoff" data-d="${d}" ${(T.eveningsOff || []).includes(d) ? 'checked' : ''}> ${d}</label>`).join('')}</div><small>Tick as many as you like.</small></fieldset>
   </div></div>
   <div class="box"><h3>Weekends</h3><div class="grid3">
     <label class="f">Start from${tin('time.wkStart', T.wkStart)}</label>
@@ -1621,7 +1737,7 @@ function vTopics() {
     const rows = sub.topics.map(t => {
       const r = st.topics[t.id] || {};
       const b = (c, l) => `<button class="${c}" data-a="rate" data-t="${t.id}" data-c="${c}" aria-pressed="${r.c === c}" aria-label="${l}">${l[0]}</button>`;
-      return `<div class="trow"><div class="tname">${esc(t.n)}<span class="pp">${t.pp.map(p => `<span>${esc(paperLabel(p))}</span>`).join('')}</span></div>
+      return `<div class="trow"><div class="tname">${esc(t.n)}${srcNote(r)}<span class="pp">${t.pp.map(p => `<span>${esc(paperLabel(p))}</span>`).join('')}</span></div>
         <div class="rag" role="group" aria-label="Confidence">${b('r', 'Red')}${b('a', 'Amber')}${b('g', 'Green')}</div>
         <button class="star" data-a="star" data-t="${t.id}" aria-pressed="${!!r.star}">★ Priority</button>
         <label class="nt"><input type="checkbox" data-a="nt" data-t="${t.id}" ${r.nt ? 'checked' : ''}> Not taught yet</label></div>`;
@@ -1630,6 +1746,7 @@ function vTopics() {
   };
   return `<h2>Rate your topics</h2>
   <p class="lead">Be honest. The plan spends most time on red, so rating a topic green when it isn't just hides it from you. ${s.rated} of ${s.total} rated.</p>
+  ${importPanel()}
   <div class="legend"><div class="r"><b>Red:</b> I can't do exam questions on this yet.</div><div class="a"><b>Amber:</b> I get some marks but make mistakes.</div><div class="g"><b>Green:</b> I can do exam questions confidently.</div></div>
   <p class="muted small">★ Priority gives a topic extra sessions. "Not taught yet" keeps it out of the plan until ${niceD(st.taughtBy)}. P1, P2… show which papers each topic is examined on.</p>
   ${m.map(section).join('')}
@@ -1817,7 +1934,7 @@ const ALL_TASK_NAMES = Object.fromEntries(Object.entries(TASKS).map(([k, v]) => 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a, t = el.dataset.t;
-  if (el.tagName === 'INPUT' && el.type === 'checkbox' && a !== 'done' && a !== 'nt' && a !== 'subj' && a !== 'opt') return;
+  if (el.tagName === 'INPUT' && el.type === 'checkbox' && !['done', 'nt', 'subj', 'opt', 'eveoff', 'impsel', 'impcov'].includes(a)) return;
   if (a !== 'wipe') wipeArmed = false;
   switch (a) {
     case 'go': go(el.dataset.v); return;
@@ -1829,10 +1946,11 @@ document.addEventListener('click', e => {
     }
     case 'opt': st[el.dataset.k][el.dataset.o] = el.checked; break;
     case 'free': st.free[el.dataset.k] = !st.free[el.dataset.k]; break;
-    case 'rate': { const r = st.topics[t] = st.topics[t] || {}; r.c = r.c === el.dataset.c ? undefined : el.dataset.c; break; }
+    case 'rate': { const r = st.topics[t] = st.topics[t] || {}; r.c = r.c === el.dataset.c ? undefined : el.dataset.c; delete r.src; break; }
     case 'star': { const r = st.topics[t] = st.topics[t] || {}; r.star = !r.star; break; }
     case 'nt': { const r = st.topics[t] = st.topics[t] || {}; r.nt = el.checked; break; }
     case 'fillamber': model(st).find(s => s.id === el.dataset.s).topics.forEach(x => { const r = st.topics[x.id] = st.topics[x.id] || {}; if (!r.c) r.c = 'a'; }); break;
+    case 'eveoff': { const l = st.time.eveningsOff = st.time.eveningsOff || []; const d = el.dataset.d; if (el.checked) { if (!l.includes(d)) l.push(d); } else l.splice(l.indexOf(d), 1); break; }
     case 'addact': st.time.activities.push({ day: 'Wed', start: '18:30', mins: 60, label: '' }); break;
     case 'delact': st.time.activities.splice(+el.dataset.i, 1); break;
     case 'build': build(); toast('Plan built: ' + st.plan.sessions.filter(s => s.kind !== 'exam').length + ' sessions.'); break;
@@ -1861,6 +1979,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.id === 'imp-file' && el.files && el.files[0]) { readImportFile(el.files[0]); return; }
   if (el.id === 'restore' && el.files && el.files[0]) {
     const fr = new FileReader();
     fr.onload = () => {
@@ -1881,7 +2000,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.blank'); 
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VIEWS.some(x => x[0] === h) && h !== view) go(h); });
 
 load();
-go(location.hash.slice(1) || (st.plan ? 'plan' : 'start'), false);
+go(takeHashImport() ? 'topics' : (location.hash.slice(1) || (st.plan ? 'plan' : 'start')), false);
 (async () => { try { if (window.claude && window.claude.use) { DL = await window.claude.use('downloads'); } } catch (e) { DL = null; } })();
 
 }
